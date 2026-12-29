@@ -16,6 +16,7 @@ import com.tamadon.smsmessenger.core.PurgeWorker
 import com.tamadon.smsmessenger.data.AppDb
 import com.tamadon.smsmessenger.data.MIGRATION_1_2
 import com.tamadon.smsmessenger.data.MIGRATION_2_3
+import com.tamadon.smsmessenger.data.MIGRATION_3_4
 import com.tamadon.smsmessenger.data.Prefs
 import com.tamadon.smsmessenger.data.ProviderSync
 import com.tamadon.smsmessenger.data.Repo
@@ -41,7 +42,7 @@ class App : Application() {
         // Compose state used by the contact cache must be created on the main thread.
         Contacts.warmUp()
         val db = Room.databaseBuilder(this, AppDb::class.java, "sms.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
         // Creating the repository starts collecting the home list right away on a background thread,
         // which also opens the database: the first screen then has its data ready when it appears.

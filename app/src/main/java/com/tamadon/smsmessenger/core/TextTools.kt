@@ -14,10 +14,14 @@ import java.security.MessageDigest
 /** Detection helpers for one-time codes, links and clipboard shortcuts. */
 object TextTools {
 
+    /**
+     * One-time codes are only recognised after an explicit keyword ("code", "کد", "رمز", "otp")
+     * and only when the number is a complete 4-6 digit token. Standalone numbers are never guessed,
+     * because dates, prices, order ids and phone numbers are far more common than bare codes.
+     */
     private val keywordCode = Regex(
-        "(?i)(?:code|کد|رمز|otp)[^0-9]{0,24}([0-9]{4,6})"
+        "(?i)(?:code|کد|رمز|otp)[^0-9]{0,24}(?<![0-9])([0-9]{4,6})(?![0-9])"
     )
-    private val anyCode = Regex("(?<![0-9])([0-9]{4,6})(?![0-9])")
 
     /** USSD / MMI style tokens such as *1234* or #1234#; their digits are not login codes. */
     private val starHashToken = Regex("[*#][0-9*#]*[*#]")
@@ -26,30 +30,64 @@ object TextTools {
     private val dateToken = Regex("[0-9]{1,4}([./-])[0-9]{1,2}\\1[0-9]{1,4}")
 
     /**
-     * The one-time code in [text], if any. A number that follows "code" / "کد" / "رمز" / "otp"
-     * wins over a random 4 to 6 digit number. Persian and Arabic digits are accepted. Numbers
-     * wrapped in * or # (USSD / MMI codes) and dates are ignored.
+     * The one-time code in [text], if any. The number must follow "code" / "کد" / "رمز" / "otp"
+     * and be a whole 4-6 digit token (so 1234 is not extracted from 123456789). Persian and
+     * Arabic digits are accepted. Dates and numbers wrapped in * or # (USSD / MMI) are ignored.
      */
     fun otp(text: String): String? {
         val s = Phone.asciiDigits(text)
             .replace(starHashToken, " ")
             .replace(dateToken, " ")
-        keywordCode.find(s)?.groupValues?.getOrNull(1)?.let { return it }
-        return anyCode.find(s)?.groupValues?.getOrNull(1)
+        return keywordCode.find(s)?.groupValues?.getOrNull(1)
     }
 
-    private val urlRegex = Regex("""(?i)\b((?:https?://|www\.)[^\s<>"']+)""")
+    /** A clickable link inside [text]; [start]/[end] are indices into the original string. */
+    data class LinkMatch(val start: Int, val end: Int, val raw: String, val url: String)
 
-    /** Links found in [text]; trailing punctuation is not part of the address. */
-    fun links(text: String): List<String> {
-        val out = ArrayList<String>()
-        for (m in urlRegex.findAll(text)) {
-            var u = m.groupValues[1].trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '،', '؛')
-            if (u.startsWith("www.", ignoreCase = true)) u = "https://$u"
-            if (u.length > 9 && u !in out) out.add(u)
+    // Common generic and country-code top-level domains, covering the regions this app targets
+    // plus the usual international services. A bare domain (digikala.ir, example.com/path) needs
+    // one of these so ordinary dotted words (file.jpg, version 1.2) are not linkified.
+    private val tlds = listOf(
+        "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz", "name", "pro",
+        "dev", "app", "io", "ai", "co", "me", "tv", "cc", "xyz", "online", "site", "store",
+        "shop", "tech", "cloud", "blog", "link", "live", "news", "world", "email", "media",
+        "agency", "design", "club", "art", "icu", "top", "vip", "win", "bid", "loan",
+        "ir", "us", "uk", "de", "fr", "it", "es", "nl", "be", "ch", "at", "se", "no", "dk",
+        "fi", "pl", "cz", "sk", "hu", "ro", "bg", "gr", "tr", "az", "am", "ge", "ru", "ua",
+        "by", "kz", "uz", "tm", "tj", "kg", "af", "pk", "in", "bd", "lk", "np", "ae", "sa",
+        "qa", "kw", "bh", "om", "jo", "lb", "sy", "iq", "il", "ps", "ye", "eg", "ma", "dz",
+        "tn", "ly", "sd", "et", "ke", "ng", "za", "gh", "tz", "ug", "cn", "hk", "tw", "jp",
+        "kr", "sg", "my", "id", "th", "vn", "ph", "au", "nz", "br", "mx", "ar", "cl", "pe",
+        "ve", "uy", "ca", "eu", "asia", "mobi", "travel", "museum", "aero", "jobs", "tel"
+    ).joinToString("|")
+
+    // Scheme URLs may use any host; bare domains need a known TLD and optional port / path.
+    private val linkRegex = Regex(
+        """(?i)(?<![\p{L}\p{N}@._%+-])((?:https?://[^\s<>"']+)|(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:$tlds|xn--[a-z0-9-]{2,})(?::[0-9]{1,5})?(?:/[^\s<>"']*)?(?![A-Za-z0-9-])))"""
+    )
+
+    private fun trimLink(s: String): String =
+        s.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '،', '؛')
+
+    /** Links found in [text] with their positions; trailing punctuation is not part of the address. */
+    fun linkMatches(text: String): List<LinkMatch> {
+        val out = ArrayList<LinkMatch>()
+        for (m in linkRegex.findAll(text)) {
+            val g = m.groups[1] ?: continue
+            val raw = trimLink(g.value)
+            if (raw.length < 4) continue
+            val start = g.range.first
+            val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw
+            else "https://$raw"
+            if (out.none { it.start == start && it.url == url }) {
+                out.add(LinkMatch(start, start + raw.length, raw, url))
+            }
         }
         return out
     }
+
+    /** Links found in [text]; trailing punctuation is not part of the address. */
+    fun links(text: String): List<String> = linkMatches(text).map { it.url }.distinct()
 
     fun copy(ctx: Context, label: String, text: String) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

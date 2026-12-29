@@ -1,9 +1,13 @@
 package com.tamadon.smsmessenger.core
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,6 +85,39 @@ object Images {
         if (bitmap != null) mem.put(key, bitmap)
         return bitmap
     }
+
+    /**
+     * Saves [bitmap] into the system gallery under Pictures/Messages. Android 10+ uses scoped
+     * MediaStore (no permission); Android 8-9 needs WRITE_EXTERNAL_STORAGE granted by the caller.
+     */
+    suspend fun saveToGallery(ctx: Context, bitmap: Bitmap, displayName: String): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val resolver = ctx.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Messages")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                }
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching false
+                val written = resolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                } ?: false
+                if (!written) {
+                    resolver.delete(uri, null, null)
+                    return@runCatching false
+                }
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                }
+                true
+            }.getOrDefault(false)
+        }
 
     private fun java.io.InputStream.readBytesBounded(limit: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()

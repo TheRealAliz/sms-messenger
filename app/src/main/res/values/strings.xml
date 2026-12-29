@@ -56,6 +56,10 @@
     <string name="default_sms_text">To receive messages, send with delivery reports and use every feature, choose this app as your default SMS app.</string>
     <string name="default_sms_button">Set as default</string>
     <string name="call">Call</string>
+    <string name="call_permission_denied">Call permission is required to place calls</string>
+    <string name="save_to_gallery">Save to gallery</string>
+    <string name="saved_to_gallery">Saved to gallery</string>
+    <string name="save_failed">Could not save the image</string>
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="resend">Resend</string>

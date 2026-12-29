@@ -23,8 +23,8 @@ android {
         applicationId = "com.tamadon.smsmessenger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.9.0"
+        versionCode = 2
+        versionName = "0.9.1"
     }
 
     signingConfigs {

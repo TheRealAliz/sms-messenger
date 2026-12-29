@@ -86,7 +86,18 @@ fun AppNav(activity: FragmentActivity, target: MutableState<Target?>) {
                 )
             }
             composable("new") { NewChatScreen(nav) }
-            composable("search") { SearchScreen(nav) }
+            composable(
+                route = "search?chat={chat}",
+                arguments = listOf(
+                    navArgument("chat") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
+            ) { entry ->
+                SearchScreen(nav, chatKey = entry.arguments?.getString("chat"))
+            }
             composable("starred") { StarredScreen(nav) }
             composable("trash") { TrashScreen(nav) }
             composable("quick") { QuickRepliesScreen(nav) }

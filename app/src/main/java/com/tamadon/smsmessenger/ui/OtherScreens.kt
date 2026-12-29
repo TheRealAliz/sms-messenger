@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,9 +66,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -87,6 +90,7 @@ import com.tamadon.smsmessenger.core.Phone
 import com.tamadon.smsmessenger.core.Sims
 import com.tamadon.smsmessenger.data.QuickReply
 import com.tamadon.smsmessenger.data.SearchRow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import android.os.Build
@@ -161,21 +165,35 @@ fun NewChatScreen(nav: NavHostController) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(nav: NavHostController) {
+fun SearchScreen(nav: NavHostController, chatKey: String? = null) {
     val app = App.instance
     val repo = app.repo
     val prefs = app.prefs
     var query by remember { mutableStateOf("") }
     val q = Phone.asciiDigits(query).trim()
-    val results by remember(q) {
-        if (q.length >= 2) repo.search(q) else flowOf<List<SearchRow>>(emptyList())
+    val results by remember(q, chatKey) {
+        when {
+            q.length < 2 -> flowOf<List<SearchRow>>(emptyList())
+            chatKey != null -> repo.searchInThread(q, chatKey)
+            else -> repo.search(q)
+        }
     }.collectAsState(initial = emptyList())
+
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        // Open the keyboard as soon as the search page appears.
+        delay(120)
+        runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
+    }
 
     val persianFirst = Loc.isPersian(prefs.language)
     val version = Contacts.version
-    val contacts = remember(query, version, persianFirst) {
+    val contacts = remember(query, version, persianFirst, chatKey) {
         val text = query.trim()
-        if (text.isEmpty()) emptyList() else Contacts.search(text, persianFirst).take(6)
+        if (chatKey != null || text.isEmpty()) emptyList()
+        else Contacts.search(text, persianFirst).take(6)
     }
     val history = prefs.searchHistory
 
@@ -196,6 +214,7 @@ fun SearchScreen(nav: NavHostController) {
                     onValueChange = { query = it },
                     placeholder = stringResource(R.string.search_hint),
                     modifier = Modifier.padding(end = 8.dp),
+                    focusRequester = focusRequester,
                     onSearch = { rememberQuery() }
                 )
             },
@@ -203,12 +222,14 @@ fun SearchScreen(nav: NavHostController) {
         )
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
-            Text(
-                stringResource(R.string.search_locked_note),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
+            if (chatKey == null) {
+                Text(
+                    stringResource(R.string.search_locked_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
             LazyColumn {
                 // Recent searches are shown while the field is empty.
                 if (query.isBlank() && history.isNotEmpty()) {

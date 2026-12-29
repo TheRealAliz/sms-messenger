@@ -34,6 +34,7 @@ class Repo(private val ctx: Context, val db: AppDb, scope: CoroutineScope) {
     fun observeThread(key: String): Flow<ThreadEntity?> = dao.observeThread(key)
     fun messages(key: String): Flow<List<MessageEntity>> = dao.observeMessages(key)
     fun search(q: String): Flow<List<SearchRow>> = dao.search(q)
+    fun searchInThread(q: String, key: String): Flow<List<SearchRow>> = dao.searchInThread(q, key)
 
     // ---- incoming / outgoing ----
     suspend fun ensureThread(address: String): String {
@@ -46,6 +47,9 @@ class Repo(private val ctx: Context, val db: AppDb, scope: CoroutineScope) {
     suspend fun receive(address: String, body: String, date: Long, subId: Int): String {
         val key = ensureThread(address)
         dao.revive(key)
+        // Remember the receiving SIM as this conversation's sending SIM. A message on SIM 2
+        // therefore switches the reply/default SIM for this chat to SIM 2.
+        if (subId >= 0) dao.setThreadPreferredSub(key, subId)
         val pid = withContext(Dispatchers.IO) {
             ProviderSync.insert(ctx, address, body, date, incoming = true, read = false)
         }
@@ -145,6 +149,7 @@ class Repo(private val ctx: Context, val db: AppDb, scope: CoroutineScope) {
     suspend fun setHideNotif(keys: List<String>, v: Boolean) = dao.setHideNotif(keys, v)
     suspend fun setMuted(keys: List<String>, v: Boolean) = dao.setMuted(keys, v)
     suspend fun unlockAllThreads() = dao.unlockAllThreads()
+    suspend fun setThreadPreferredSub(key: String, sub: Int) = dao.setThreadPreferredSub(key, sub)
 
     /** Blocked and spam are mutually exclusive; both silence notifications. */
     suspend fun setBlocked(keys: List<String>, v: Boolean) {

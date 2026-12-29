@@ -22,14 +22,22 @@ class TextToolsTest {
     }
 
     @Test
-    fun `accepts a standalone short code`() {
-        assertEquals("55221", TextTools.otp("55221"))
+    fun `does not guess a standalone number`() {
+        assertNull(TextTools.otp("55221"))
+        assertNull(TextTools.otp("سفارش 12345 آماده است"))
+    }
+
+    @Test
+    fun `does not cut a code out of a longer number`() {
+        assertNull(TextTools.otp("کد ورود شما: 123456789"))
+        assertNull(TextTools.otp("Your code is 1234567890"))
     }
 
     @Test
     fun `ignores dates`() {
         assertNull(TextTools.otp("تاریخ 1405/08/12"))
         assertNull(TextTools.otp("2026-11-24"))
+        assertNull(TextTools.otp("کد پیگیری 1405/08/12"))
     }
 
     @Test
@@ -62,8 +70,23 @@ class TextToolsTest {
     }
 
     @Test
+    fun `finds bare domains without www or scheme`() {
+        assertEquals(listOf("https://digikala.ir"), TextTools.links("تخفیف امروز: digikala.ir"))
+        assertEquals(
+            listOf("https://shop.example.co.uk/p/1?a=2"),
+            TextTools.links("shop.example.co.uk/p/1?a=2")
+        )
+    }
+
+    @Test
+    fun `does not treat file names or emails as links`() {
+        assertEquals(emptyList<String>(), TextTools.links("photo.jpg and report.pdf"))
+        assertEquals(emptyList<String>(), TextTools.links("contact user@example.com"))
+    }
+
+    @Test
     fun `does not treat ordinary words as links`() {
-        assertEquals(emptyList<String>(), TextTools.links("example.com is not a link here"))
+        assertEquals(emptyList<String>(), TextTools.links("version 1.2.3 is ready"))
     }
 
     @Test

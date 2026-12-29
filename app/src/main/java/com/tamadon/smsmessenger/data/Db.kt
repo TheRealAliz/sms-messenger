@@ -65,7 +65,9 @@ data class ThreadEntity(
     val muted: Boolean = false,
     val trashedAt: Long? = null,
     @ColumnInfo(defaultValue = "0") val blocked: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val spam: Boolean = false
+    @ColumnInfo(defaultValue = "0") val spam: Boolean = false,
+    /** SIM this conversation prefers for sending; follows the SIM that last received a message. */
+    @ColumnInfo(defaultValue = "-1") val preferredSub: Int = -1
 )
 
 @Entity(tableName = "quick_replies")
@@ -165,6 +167,16 @@ interface SmsDao {
     )
     fun search(q: String): Flow<List<SearchRow>>
 
+    @Query(
+        "SELECT m.id AS id, m.threadKey AS threadKey, m.address AS address, m.body AS body, m.date AS date, " +
+            "m.incoming AS incoming FROM messages m JOIN threads t ON t.threadKey = m.threadKey " +
+            "WHERE m.threadKey = :k AND m.trashedAt IS NULL AND t.trashedAt IS NULL " +
+            "AND t.locked = 0 AND t.blocked = 0 AND t.spam = 0 " +
+            "AND (m.body LIKE '%' || :q || '%' OR m.address LIKE '%' || :q || '%') " +
+            "ORDER BY m.date DESC LIMIT 200"
+    )
+    fun searchInThread(q: String, k: String): Flow<List<SearchRow>>
+
     // ---- threads ----
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertThreadIfAbsent(t: ThreadEntity): Long
@@ -205,6 +217,9 @@ interface SmsDao {
 
     @Query("UPDATE threads SET locked = 0")
     suspend fun unlockAllThreads()
+
+    @Query("UPDATE threads SET preferredSub = :sub WHERE threadKey = :k")
+    suspend fun setThreadPreferredSub(k: String, sub: Int)
 
     @Query("SELECT threadKey FROM threads WHERE trashedAt IS NOT NULL")
     suspend fun trashedThreadKeys(): List<String>
@@ -351,11 +366,18 @@ interface SmsDao {
 
 @Database(
     entities = [MessageEntity::class, ThreadEntity::class, QuickReply::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): SmsDao
+}
+
+/** v3 -> v4: per-conversation sending SIM, remembered from incoming messages. */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE threads ADD COLUMN preferredSub INTEGER NOT NULL DEFAULT -1")
+    }
 }
 
 /** v2 -> v3: starred messages. */

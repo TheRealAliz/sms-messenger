@@ -1,12 +1,17 @@
 package com.tamadon.smsmessenger.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
@@ -60,6 +65,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
@@ -69,6 +75,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Star
@@ -80,6 +87,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -112,11 +120,14 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -219,6 +230,7 @@ fun ChatScreen(
     var input by remember { mutableStateOf(TextFieldValue(prefill.orEmpty(), TextRange(prefill.orEmpty().length))) }
     var menuOpen by remember { mutableStateOf(false) }
     var profileOpen by remember { mutableStateOf(false) }
+    var avatarBounds by remember { mutableStateOf<Rect?>(null) }
     var detailsOf by remember { mutableStateOf<MessageEntity?>(null) }
     var selectOf by remember { mutableStateOf<MessageEntity?>(null) }
     var deleteOf by remember { mutableStateOf<MessageEntity?>(null) }
@@ -226,15 +238,40 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val appDirection = LocalLayoutDirection.current
 
-    // SIM cards (only meaningful with two or more)
+    // SIM cards (only meaningful with two or more). A conversation remembers the SIM that last
+    // received a message; until then it falls back to the SIM chosen in settings.
     var sims by remember { mutableStateOf(Sims.list(ctx)) }
     OnResume { sims = Sims.list(ctx) }
-    val selectedSub = remember(sims, prefs.preferredSub) { Sims.resolve(ctx, prefs.preferredSub) }
+    val preferredSub = (thread?.preferredSub ?: -1).takeIf { it >= 0 } ?: prefs.preferredSub
+    val selectedSub = remember(sims, preferredSub) { Sims.resolve(ctx, preferredSub) }
 
     val copiedText = stringResource(R.string.copied)
     val trashedText = stringResource(R.string.message_moved_to_trash)
     val undoText = stringResource(R.string.undo)
     val setPinFirst = stringResource(R.string.set_pin_first)
+    val callDenied = stringResource(R.string.call_permission_denied)
+
+    val callPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            runCatching {
+                val number = Phone.asciiDigits(address).filter { it.isDigit() || it == '+' }
+                ctx.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)))
+            }.onFailure { scope.launch { snack.showBrief(callDenied, millis = 1800L) } }
+        } else {
+            scope.launch { snack.showBrief(callDenied, millis = 1800L) }
+        }
+    }
+
+    fun startCall() {
+        if (hasPermission(ctx, Manifest.permission.CALL_PHONE)) {
+            runCatching {
+                val number = Phone.asciiDigits(address).filter { it.isDigit() || it == '+' }
+                ctx.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)))
+            }.onFailure { scope.launch { snack.showBrief(callDenied, millis = 1800L) } }
+        } else {
+            callPermLauncher.launch(Manifest.permission.CALL_PHONE)
+        }
+    }
 
     // True only while the screen is actually visible / focused. Used to avoid marking messages
     // read (and hiding their notification) while the app sits in the background with this chat open.
@@ -323,6 +360,7 @@ fun ChatScreen(
                             Modifier
                                 .clip(CircleShape)
                                 .clickable(enabled = isContact) { profileOpen = true }
+                                .onGloballyPositioned { avatarBounds = it.boundsInWindow() }
                         ) {
                             Avatar(
                                 name = name,
@@ -354,11 +392,13 @@ fun ChatScreen(
                 actions = {
                     if (locked) Icon(Icons.Filled.Lock, null, Modifier.padding(horizontal = 4.dp))
                     if (Phone.canCall(address)) {
-                        IconButton(onClick = {
-                            // ACTION_DIAL opens the dialer with the number filled in: no call permission needed
-                            runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", address, null))) }
-                        }) { Icon(Icons.Filled.Call, stringResource(R.string.call)) }
+                        IconButton(onClick = { startCall() }) {
+                            Icon(Icons.Filled.Call, stringResource(R.string.call))
+                        }
                     }
+                    IconButton(onClick = {
+                        nav.navigate("search?chat=${Uri.encode(key)}")
+                    }) { Icon(Icons.Filled.Search, stringResource(R.string.search)) }
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.menu)) }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         val t = thread
@@ -451,7 +491,9 @@ fun ChatScreen(
                             appDirection = appDirection,
                             sims = sims,
                             selectedSub = selectedSub,
-                            onPickSim = { prefs.updatePreferredSub(it) }
+                            onPickSim = { sub ->
+                                scope.launch { repo.setThreadPreferredSub(key, sub) }
+                            }
                         )
                     }
                 }
@@ -530,6 +572,7 @@ fun ChatScreen(
         ContactProfileOverlay(
             name = name,
             photoUri = photoUri,
+            avatarBounds = avatarBounds,
             onClose = { profileOpen = false }
         )
     }
@@ -570,12 +613,14 @@ fun ChatScreen(
 private fun ContactProfileOverlay(
     name: String,
     photoUri: String?,
+    avatarBounds: Rect?,
     onClose: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
+    var rootBounds by remember { mutableStateOf<Rect?>(null) }
     BackHandler { onClose() }
 
     val scrim by animateFloatAsState(if (shown) 1f else 0f, tween(220), label = "scrim")
@@ -584,21 +629,49 @@ private fun ContactProfileOverlay(
         value = photoUri?.let { Images.local(ctx, it, maxPx = 1600) }
     }
 
+    fun savePhoto() {
+        val bitmap = photo ?: return
+        scope.launch {
+            val ok = Images.saveToGallery(ctx, bitmap, "profile_${System.currentTimeMillis()}.png")
+            Toast.makeText(
+                ctx,
+                ctx.getString(if (ok) R.string.saved_to_gallery else R.string.save_failed),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    // Android 8-9 need the legacy storage permission; Android 10+ writes through MediaStore.
+    val writePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) savePhoto()
+        else Toast.makeText(ctx, ctx.getString(R.string.save_failed), Toast.LENGTH_SHORT).show()
+    }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            .onGloballyPositioned { rootBounds = it.boundsInWindow() }
             // Passive back cover: no ripple or button feedback, just a soft dark layer that
             // closes the preview when tapped.
             .background(Color.Black.copy(alpha = 0.38f * scrim))
-            .pointerInput(Unit) { detectTapGestures { onClose() } }
+            .then(
+                if (rootBounds == null) Modifier
+                else Modifier.pointerInput(Unit) { detectTapGestures { onClose() } }
+            )
     ) {
+        val root = rootBounds ?: return@BoxWithConstraints
+        val density = LocalDensity.current
+        LaunchedEffect(root) { if (!shown) shown = true }
         val target = (maxWidth - 20.dp).coerceAtLeast(120.dp)
-        // Starts roughly where the top-bar avatar sits, then settles in the centre.
-        val startX = -(maxWidth / 2 - 60.dp)
-        val startY = -(maxHeight / 2 - 110.dp)
+        // Start exactly at the measured top-bar avatar, then travel to the centre of the screen.
+        val a = avatarBounds
+        val startX = if (a != null) with(density) { (a.center.x - root.center.x).toDp() }
+        else -(maxWidth / 2 - 60.dp)
+        val startY = if (a != null) with(density) { (a.center.y - root.center.y).toDp() }
+        else -(maxHeight / 2 - 110.dp)
         val dx by animateDpAsState(if (shown) 0.dp else startX, tween(300), label = "dx")
         val dy by animateDpAsState(if (shown) 0.dp else startY, tween(300), label = "dy")
-        val side by animateDpAsState(if (shown) target else 44.dp, tween(300), label = "size")
+        val side by animateDpAsState(if (shown) target else 40.dp, tween(300), label = "size")
         val corner by animateDpAsState(if (shown) 26.dp else 100.dp, tween(300), label = "corner")
         Box(
             Modifier
@@ -623,6 +696,32 @@ private fun ContactProfileOverlay(
                     name.firstOrNull { it.isLetter() }?.uppercase() ?: "?",
                     style = MaterialTheme.typography.displayLarge,
                     color = cs.onPrimaryContainer
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = shown && photo != null,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 36.dp)
+        ) {
+            // Swallow taps so pressing the save button does not close the preview.
+            Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT < 29 &&
+                            !hasPermission(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        ) {
+                            writePerm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        } else {
+                            savePhoto()
+                        }
+                    },
+                    icon = { Icon(Icons.Filled.Download, null) },
+                    text = { Text(stringResource(R.string.save_to_gallery)) }
                 )
             }
         }
@@ -1163,28 +1262,30 @@ private fun MessageBubble(
     }
 }
 
-/** [text] with http(s) / www links and USSD/MMI codes made accent-coloured and clickable. */
+/** [text] with links and USSD/MMI codes made accent-coloured and clickable. */
 @Composable
 private fun linkText(text: String): androidx.compose.ui.text.AnnotatedString {
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val style = SpanStyle(color = cs.primary, textDecoration = TextDecoration.Underline)
-    val urlRegex = remember { Regex("""(?i)(?:https?://|www\.)[^\s<>"']+""") }
     val ussdRegex = remember { Regex("[*#][0-9*#]+[*#]") }
-    if (!urlRegex.containsMatchIn(text) && !ussdRegex.containsMatchIn(text)) {
-        return androidx.compose.ui.text.AnnotatedString(text)
+    // Each token: start index, visible raw text, and a URL (null means USSD).
+    val tokens = remember(text) {
+        val links = TextTools.linkMatches(text).map { Triple(it.start, it.raw, it.url as String?) }
+        val ussd = ussdRegex.findAll(text).map { m ->
+            val raw = m.value
+            Triple(m.range.first, raw, null as String?)
+        }
+        (links + ussd).sortedBy { it.first }
     }
+    if (tokens.isEmpty()) return androidx.compose.ui.text.AnnotatedString(text)
     return buildAnnotatedString {
         var i = 0
-        while (i < text.length) {
-            val url = urlRegex.find(text, i)
-            val ussd = ussdRegex.find(text, i)
-            val next = listOfNotNull(url, ussd).minByOrNull { it.range.first } ?: break
-            if (next.range.first > i) append(text.substring(i, next.range.first))
-            val raw = next.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '،', '؛')
-            if (raw.startsWith("http", true) || raw.startsWith("www.", true)) {
-                val target = TextTools.links(raw).firstOrNull() ?: raw
-                withLink(LinkAnnotation.Url(target, TextLinkStyles(style = style))) { append(raw) }
+        for ((start, raw, url) in tokens) {
+            if (start < i) continue
+            if (start > i) append(text.substring(i, start))
+            if (url != null) {
+                withLink(LinkAnnotation.Url(url, TextLinkStyles(style = style))) { append(raw) }
             } else {
                 // *780# and friends open the dialer, just like tapping a phone number.
                 withLink(
@@ -1201,7 +1302,7 @@ private fun linkText(text: String): androidx.compose.ui.text.AnnotatedString {
                     )
                 ) { append(raw) }
             }
-            i = next.range.first + raw.length
+            i = start + raw.length
         }
         if (i < text.length) append(text.substring(i))
     }

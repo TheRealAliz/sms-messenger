@@ -56,6 +56,10 @@
     <string name="default_sms_text">برای دریافت پیامک‌ها، ارسال با گزارش تحویل و استفاده از همه امکانات، این برنامه را به‌عنوان برنامه پیش‌فرض پیامک انتخاب کنید.</string>
     <string name="default_sms_button">انتخاب به‌عنوان پیش‌فرض</string>
     <string name="call">تماس</string>
+    <string name="call_permission_denied">برای برقراری تماس، اجازه تماس لازم است</string>
+    <string name="save_to_gallery">ذخیره در گالری</string>
+    <string name="saved_to_gallery">در گالری ذخیره شد</string>
+    <string name="save_failed">ذخیره تصویر انجام نشد</string>
     <string name="copy">کپی</string>
     <string name="copied">کپی شد</string>
     <string name="resend">ارسال مجدد</string>

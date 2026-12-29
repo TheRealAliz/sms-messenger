@@ -62,7 +62,7 @@ The screenshots use fictional demo data.
 Verify the download with the published checksum:
 
 ```bash
-sha256sum -c sms-messenger-0.9.0.apk.sha256
+sha256sum -c sms-messenger-0.9.1.apk.sha256
 ```
 
 ## Build from source
